@@ -99,7 +99,7 @@ No barriers are written manually. Changing `256` in the copy to `257` is a compi
    ```toml
    [[require]]
    name = "lrhi"
-   git = "https://github.com/paq/lrhi"
+   git = "https://github.com/paq/LRHI"
    rev = "main"
    ```
 
