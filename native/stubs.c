@@ -96,6 +96,13 @@
 
 #ifndef _WIN32
 LRHI_STUB_BACKEND(lrhi_d3d12, "Direct3D 12")
+LRHI_API lean_obj_res lrhi_d3d12_create_texture_clear(b_lean_obj_arg d, uint32_t f, b_lean_obj_arg clear,
+    uint32_t w, uint32_t h, uint32_t m, uint32_t l, uint32_t z, uint8_t r, uint8_t s,
+    uint32_t n, uint32_t v, uint64_t heap, uint64_t offset) {
+    (void)d; (void)f; (void)clear; (void)w; (void)h; (void)m; (void)l; (void)z;
+    (void)r; (void)s; (void)n; (void)v; (void)heap; (void)offset;
+    return lrhi_d3d12_missing();
+}
 LRHI_API lean_obj_res lrhi_d3d12_pass_data(b_lean_obj_arg d, uint64_t p, uint32_t i) {
     (void)d; (void)p; (void)i; return lrhi_d3d12_missing();
 }

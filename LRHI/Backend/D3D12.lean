@@ -145,6 +145,9 @@ namespace Native
   (renderTarget storage : Bool) (samples viewFormat : UInt32) : IO ByteArray
 @[extern "lrhi_d3d12_create_texture"] opaque createTexture (d : @& Device) (format width height mips layers depth : UInt32)
   (renderTarget storage : Bool) (samples viewFormat : UInt32) (heap offset : UInt64) : IO UInt64
+@[extern "lrhi_d3d12_create_texture_clear"] opaque createTextureWithClear (d : @& Device) (format : UInt32)
+  (clear : @& ByteArray) (width height mips layers depth : UInt32) (renderTarget storage : Bool)
+  (samples viewFormat : UInt32) (heap offset : UInt64) : IO UInt64
 @[extern "lrhi_d3d12_destroy_texture"] opaque destroyTexture (d : @& Device) (t : UInt64) : IO Unit
 @[extern "lrhi_d3d12_create_compute_pipeline"] opaque createComputePipeline (d : @& Device) (code : @& ByteArray)
   (entry : @& String) (bindings : @& ByteArray) : IO UInt64
@@ -210,6 +213,12 @@ instance : Backend Device where
   writeBuffer := Native.writeBuffer
   readBuffer := Native.readBuffer
   createTexture d f := Native.createTexture d (format f).value.toUInt32
+  createTextureWithClear d f clear :=
+    -- Same four doubles and conversions as the attachment in encodeTargets.
+    let values := match clear with
+      | .color r g b a => [r, g, b, a]
+      | .depth z ref => [z, Float.ofNat ref.toNat, 0, 0]
+    Native.createTextureWithClear d (format f).value.toUInt32 (encodeRefs (values.map Float.toBits))
   destroyTexture := Native.destroyTexture
   createComputePipeline d code entry bs := Native.createComputePipeline d code entry (encodeBindings bs)
   createGraphicsPipeline d vs vsEntry fs fsEntry bs elements formats topology raster samples blend depth stages := do

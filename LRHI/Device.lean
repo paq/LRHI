@@ -423,8 +423,11 @@ private def checkedViews (δ : Type) [Backend δ] (base : Format) (requested sup
     orThrow (.error (.invalid "incompatible or unsupported texture view format"))
   return some ⟨alternate, (Backend.format δ base).value.toUInt32, (Backend.format δ alternate).value.toUInt32⟩
 
+/-- Supply the most frequent color or depth/stencil clear for a target in
+its base view format. The first use still has to write the texture. -/
 def createTexture (d : Device σ δ) (desc : TextureDesc)
-    (valid : desc.Valid := by lrhi_auto) (viewFormat : Option Format := none) : IO (Texture σ desc) := do
+    (valid : desc.Valid := by lrhi_auto) (viewFormat : Option Format := none)
+    (optimizedClear : Option OptimizedClear := none) : IO (Texture σ desc) := do
   if desc.depth == 0 || (desc.depth > 1 && (desc.layers != 1 || desc.samples != 1 ||
       desc.width > 2048 || desc.height > 2048 || desc.depth > 2048 || desc.renderTarget || desc.storage ||
       desc.format.isDepth || desc.format == .bc1RgbaUnorm)) then
@@ -438,7 +441,19 @@ def createTexture (d : Device σ δ) (desc : TextureDesc)
       let props ← d.formatProperties desc.format
       checkedViews δ desc.format viewFormat props.viewFormat
     else pure none
-  let make := Backend.createTexture d.native desc.format desc.width.toUInt32
+  let allocator ← match optimizedClear with
+    | none => pure (Backend.createTexture d.native desc.format)
+    | some clear => do
+      match clear with
+      | .color r g b a =>
+        unless desc.renderTarget && r.toFloat32.isFinite && g.toFloat32.isFinite &&
+            b.toFloat32.isFinite && a.toFloat32.isFinite do
+          orThrow (.error (.invalid "invalid optimized color clear"))
+      | .depth z ref =>
+        unless desc.format.isDepth && 0 ≤ z && z ≤ 1 && (ref == 0 || desc.format == .d32FloatS8) do
+          orThrow (.error (.invalid "invalid optimized depth/stencil clear"))
+      pure (Backend.createTextureWithClear d.native desc.format clear)
+  let make := allocator desc.width.toUInt32
     desc.height.toUInt32 desc.mips.toUInt32 desc.layers.toUInt32 desc.depth.toUInt32 (desc.renderTarget || desc.format.isDepth) desc.storage desc.samples.toUInt32
     ((views.map (·.alternateCode)).getD 0)
   let native ← d.checkedIO do

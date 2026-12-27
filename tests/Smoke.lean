@@ -802,6 +802,49 @@ def aliasLifetimes (d : Device σ δ) : IO Unit := do
     .copyTextureToBuffer second dst (mip := 1), .hostRead dst])
   check "alias transitions previous mip layout" ((← d.readBuffer dst 0 4) == words [0x12345678])
 
+/-- Allocation hints must match the typed views used by the pass. Exercise
+both shared heaps and dedicated resources on the same checks. -/
+def optimizedClears (d : Device σ δ) : IO Unit := do
+  let before ← d.validationReport
+  refuses "clear on a sampled-only texture" "optimized color" do
+    discard <| d.createTexture { width := 2, height := 1 } (optimizedClear := some (.color 0 0 0 0))
+  refuses "clear color overflows a GPU float" "optimized color" do
+    discard <| d.createTexture { width := 2, height := 1, renderTarget := true }
+      (optimizedClear := some (.color 1.0e50 0 0 1))
+  refuses "depth hint on a color target" "optimized depth" do
+    discard <| d.createTexture { width := 2, height := 1, renderTarget := true } (optimizedClear := some (.depth 1))
+  refuses "out of range optimized depth" "optimized depth" do
+    discard <| d.createTexture { width := 2, height := 1, format := .d32Float } (optimizedClear := some (.depth 2))
+  refuses "stencil hint without stencil" "optimized depth" do
+    discard <| d.createTexture { width := 2, height := 1, format := .d32Float } (optimizedClear := some (.depth 1 3))
+  let color ← d.createTexture { width := 2, height := 1, renderTarget := true }
+    (optimizedClear := some (.color 0.2 0.6 1 1))
+  let z ← d.createTexture { width := 2, height := 1, format := .d32Float }
+    (optimizedClear := some (.depth 0.25))
+  let stencil ← d.createTexture { width := 2, height := 1, format := .d32FloatS8 }
+    (optimizedClear := some (.depth 1 160))
+  let dst ← d.createBuffer (readback 256)
+  refuses "color hint does not initialize" "unwritten" do
+    discard <| d.submit [.copyTextureToBuffer color dst]
+  refuses "depth hint does not initialize" "unwritten" do
+    discard <| d.submit [.render 2 1 colors![.mk color (.clear 0.2 0.6 1 1)] [] (depth := some (.mk z .load))]
+  d.wait (← d.submit [
+    .render 2 1 colors![.mk color (.clear 0.2 0.6 1 1)] [] (depth := some (.mk z (.clear 0.25))),
+    .render 2 1 colors![.mk color .load] [] (depth := some (.mk stencil (.clearStencil 1 160))),
+    .copyTextureToBuffer color dst, .hostRead dst])
+  check "optimized clear readback" ((← d.readBuffer dst 0 8) == words [0xffff9933, 0xffff9933])
+  let after ← d.validationReport
+  if Backend.target δ == .dxil then
+    if let .supported a := before.collection then
+      let .supported b := after.collection | throw (IO.userError after.summary)
+      if b.warnings != a.warnings then
+        for message in ← d.diagnostics .warning do IO.eprintln message
+      check "optimized clears introduce no D3D12 warnings" (b.warnings == a.warnings)
+  d.destroyTexture color
+  d.destroyTexture z
+  d.destroyTexture stencil
+  d.destroyBuffer dst
+
 def stencilPasses (d : Device σ δ) : IO Unit := do
   let replace : StencilFace := { pass := .replace }
   let equal : StencilFace := { compare := .equal }
@@ -1748,6 +1791,7 @@ def run (δ : Type) [Backend δ] (options : DeviceOptions) (window perStep : Boo
   deviceLoss δ options
   timestampStates δ options
   withDevice δ { options with suballocate := true, frames := 2 } fun d => do
+    optimizedClears d
     bufferRoundTrip d
     textureRoundTrip d
     compute d
@@ -1755,6 +1799,7 @@ def run (δ : Type) [Backend δ] (options : DeviceOptions) (window perStep : Boo
     d.wait (← d.submit [])
     checkValidation d options
   withDevice δ options fun d => do
+    optimizedClears d
     if perStep then d.setGrouping .perStep
     let name ← d.adapterName
     IO.println s!"adapter: {name}"

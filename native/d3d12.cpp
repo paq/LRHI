@@ -873,7 +873,8 @@ LRHI_API lean_obj_res lrhi_d3d12_read_buffer(b_lean_obj_arg, uint64_t buffer, ui
 
 static lean_obj_res d3d12_allocate_texture(b_lean_obj_arg device, uint32_t format, uint32_t width,
                                                 uint32_t height, uint32_t mips, uint32_t layers,
-                                                uint32_t volume, uint8_t render_target, uint8_t storage, uint32_t samples, uint32_t view_format, uint64_t placement, uint64_t offset, bool query) {
+                                                uint32_t volume, uint8_t render_target, uint8_t storage, uint32_t samples, uint32_t view_format, uint64_t placement, uint64_t offset, bool query,
+                                                const D3D12_CLEAR_VALUE* optimized = nullptr) {
     Device* d = get(device);
     D3D12_HEAP_PROPERTIES heap = {};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -899,11 +900,11 @@ static lean_obj_res d3d12_allocate_texture(b_lean_obj_arg device, uint32_t forma
     ID3D12Resource* texture = nullptr;
     const HRESULT r = placement ?
         d->device->CreatePlacedResource2(reinterpret_cast<ID3D12Heap*>(static_cast<uintptr_t>(placement)), offset,
-                                          &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr,
+                                          &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, optimized, 0, nullptr,
                                           __uuidof(ID3D12Resource), reinterpret_cast<void**>(&texture)) :
         d->device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                          D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, 0, nullptr,
-                                                          __uuidof(ID3D12Resource), reinterpret_cast<void**>(&texture));
+                                             D3D12_BARRIER_LAYOUT_UNDEFINED, optimized, nullptr, 0, nullptr,
+                                             __uuidof(ID3D12Resource), reinterpret_cast<void**>(&texture));
     return FAILED(r) ? failed(placement ? "CreatePlacedResource2" : "CreateCommittedResource3", r)
                      : lrhi_ok_u64(reinterpret_cast<uintptr_t>(texture));
 }
@@ -918,6 +919,29 @@ LRHI_API lean_obj_res lrhi_d3d12_create_texture(b_lean_obj_arg device, uint32_t 
                                                 uint32_t height, uint32_t mips, uint32_t layers,
                                                 uint32_t volume, uint8_t render_target, uint8_t storage, uint32_t samples, uint32_t view_format, uint64_t heap, uint64_t offset) {
     return d3d12_allocate_texture(device, format, width, height, mips, layers, volume, render_target, storage, samples, view_format, heap, offset, false);
+}
+
+LRHI_API lean_obj_res lrhi_d3d12_create_texture_clear(b_lean_obj_arg device, uint32_t format, b_lean_obj_arg packed,
+                                                      uint32_t width, uint32_t height, uint32_t mips, uint32_t layers,
+                                                      uint32_t volume, uint8_t render_target, uint8_t storage,
+                                                      uint32_t samples, uint32_t view_format, uint64_t heap, uint64_t offset) {
+    double values[4];
+    if (!render_target || lean_sarray_size(packed) != sizeof values)
+        return lrhi_error("Invalid optimized clear value");
+    memcpy(values, lean_sarray_cptr(packed), sizeof values);
+    D3D12_CLEAR_VALUE clear = {};
+    // D32 and dual-view resources can have a typeless allocation. Use the typed view.
+    clear.Format = static_cast<DXGI_FORMAT>(format);
+    if (format == DXGI_FORMAT_D32_FLOAT || format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT) {
+        if (!(values[0] >= 0 && values[0] <= 1 && values[1] >= 0 && values[1] <= 255))
+            return lrhi_error("Invalid optimized depth/stencil clear");
+        clear.DepthStencil.Depth = static_cast<FLOAT>(values[0]);
+        clear.DepthStencil.Stencil = static_cast<UINT8>(values[1]);
+    } else {
+        for (unsigned i = 0; i < 4; ++i) clear.Color[i] = static_cast<FLOAT>(values[i]);
+    }
+    return d3d12_allocate_texture(device, format, width, height, mips, layers, volume, render_target, storage,
+                                  samples, view_format, heap, offset, false, &clear);
 }
 
 LRHI_API lean_obj_res lrhi_d3d12_destroy_texture(b_lean_obj_arg, uint64_t texture) {

@@ -449,6 +449,15 @@ structure NativeTimestamps where
   sample : IO Unit
   resolve : IO (Array UInt64)
 
+/-- The value most often used to clear an attachment. This allocation hint
+does not initialize any subresource or constrain subsequent render passes. -/
+inductive OptimizedClear where
+  | color (red green blue alpha : Float)
+  | depth (value : Float) (stencil : UInt8 := 0)
+
+abbrev TextureAllocator := (width height mips layers depth : UInt32) → (renderTarget storage : Bool) →
+  (samples viewFormat : UInt32) → (heap offset : UInt64) → IO NativeRef
+
 class Backend (δ : Type) where
   target : ShaderTarget
   enumerate : IO (Array String)
@@ -476,7 +485,10 @@ class Backend (δ : Type) where
   writeBuffer : δ → NativeRef → (offset : UInt64) → ByteArray → IO Unit
   readBuffer : δ → NativeRef → (offset size : UInt64) → IO ByteArray
   textureNeeds : δ → Format → (width height mips layers depth : UInt32) → (renderTarget storage : Bool) → (samples viewFormat : UInt32) → IO NativeNeeds
-  createTexture : δ → Format → (width height mips layers depth : UInt32) → (renderTarget storage : Bool) → (samples viewFormat : UInt32) → (heap offset : UInt64) → IO NativeRef
+  createTexture : δ → Format → TextureAllocator
+  /-- Backends without fast-clear metadata use the ordinary allocation path. -/
+  createTextureWithClear : δ → Format → OptimizedClear → TextureAllocator :=
+    fun d f _ => createTexture d f
   destroyTexture : δ → NativeRef → IO Unit
   createComputePipeline : δ → (code : ByteArray) → (entry : String) → List NativeBinding → IO NativeRef
   createGraphicsPipeline : δ → (vertex : ByteArray) → (vertexEntry : String) →
