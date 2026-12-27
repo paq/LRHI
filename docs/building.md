@@ -64,6 +64,10 @@ xcrun -sdk macosx metal -fmetal-math-mode=safe -ffp-contract=off tests/shaders/p
 LRHI_TEST_METALLIB="$PWD/tests/.lake/precompiled.metallib" MTL_DEBUG_LAYER=1 lake -d tests exe smoke metal --validation
 ```
 
+## Releases
+
+Push a tag matching the package version in `lakefile.lean` (for example, `v0.1.0`). The release workflow runs the same Linux, Windows, and macOS checks as pull requests, then publishes a GitHub Release with generated notes. Tags with a suffix such as `-rc.1` are marked as prereleases.
+
 ## Lake options
 
 Pass package options with `-R -K<key>=<value>`. The test package forwards both options to LRHI. Clear them with `lake -R build` or `lake -d tests -R build` in the respective workspace.

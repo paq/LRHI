@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-2025, macos-26]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install elan and shader tools
+        shell: pwsh -NoProfile -NonInteractive -File {0}
+        run: ./.github/scripts/install-tools.ps1
+
+      - name: Build library, compile-time tests and examples
+        run: |
+          lake --version
+          lake build
+          lake -d tests build
+          lake -d tests build queuecheck
+
+      - name: Check Vulkan constants and run smoke tests on lavapipe
+        if: runner.os == 'Linux'
+        run: |
+          tests/.lake/build/bin/abicheck vulkan > tests/.lake/vulkan.cpp
+          c++ -std=c++17 -Ithird_party/vulkan -fsyntax-only tests/.lake/vulkan.cpp
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          export VK_DRIVER_FILES="${icd[0]}"
+          lake -d tests --no-build test -- vulkan --software --validation
+
+      - name: Check Direct3D 12 constants and run smoke tests on WARP
+        if: runner.os == 'Windows'
+        run: |
+          tests/.lake/build/bin/abicheck d3d12 > tests/.lake/d3d12.cpp
+          g++ -std=c++17 -Ithird_party/directx -fsyntax-only tests/.lake/d3d12.cpp
+          lake -d tests build borrowedWindows
+          lake -d tests --no-build test -- d3d12 --warp
+
+      - name: Check Metal constants and build Metal tests
+        if: runner.os == 'macOS'
+        run: |
+          tests/.lake/build/bin/abicheck metal > tests/.lake/metal.m
+          xcrun clang -fobjc-arc -mmacosx-version-min=26.0 -fsyntax-only tests/.lake/metal.m
+          lake -d tests build borrowedMetal raySmoke meshSmoke sparseSmoke
