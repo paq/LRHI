@@ -1039,9 +1039,14 @@ def pushValues (d : Device σ δ) : IO Unit := do
     pure p
   if (match Backend.target δ with | .dxil => false | _ => true) then
     let cache ← d.pipelineCacheData
-    check "pipeline cache header" (cache.size >= 32)
-    refuses "truncated cache" "incompatible pipeline cache" do d.restorePipelineCache (cache.extract 0 8)
-    d.restorePipelineCache cache
+    -- Mesa 26.2.4 lavapipe writes a 32-byte header but reports only five UInt32s.
+    if Backend.target δ == .spirv && cache.size == 20 && (← d.adapterName).startsWith "llvmpipe" then
+      check "lavapipe cache header" (cache.extract 0 8 == words [32, 1])
+      refuses "truncated lavapipe cache" "incompatible pipeline cache" do d.restorePipelineCache cache
+    else
+      check "pipeline cache header" (cache.size >= 32)
+      refuses "truncated cache" "incompatible pipeline cache" do d.restorePipelineCache (cache.extract 0 8)
+      d.restorePipelineCache cache
     d.destroyComputePipeline (← d.createComputePipeline pushCompute)
   d.withGraphicsCompilation pushGraphics [.rgba8Unorm] (samples := 3) fun job => do
     refuses "async compile error" "unsupported sample count" do discard <| job.take

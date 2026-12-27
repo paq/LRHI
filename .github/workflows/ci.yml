@@ -42,11 +42,18 @@ jobs:
           lake -d tests build
           lake -d tests build queuecheck
 
-      - name: Check Vulkan constants and run smoke tests on lavapipe
+      - name: Check Vulkan constants and pipeline cache headers
         if: runner.os == 'Linux'
         run: |
           tests/.lake/build/bin/abicheck vulkan > tests/.lake/vulkan.cpp
           c++ -std=c++17 -Ithird_party/vulkan -fsyntax-only tests/.lake/vulkan.cpp
+          cc -std=c11 -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -I"$(lean --print-prefix)/include" -Ithird_party/vulkan tests/VulkanCache.c -o tests/.lake/cache
+          tests/.lake/cache
+
+      - name: Run Vulkan smoke tests on lavapipe
+        if: runner.os == 'Linux'
+        run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
           icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
